@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Digital Zoo</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1020; }
+    canvas { display:block; }
+    #ui {
+      position: fixed; inset: 0; display: grid; place-items: center;
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Arial;
+      color: rgba(255,255,255,0.92); text-shadow: 0 1px 2px rgba(0,0,0,0.55);
+      pointer-events: none;
+    }
+    #card {
+      pointer-events: auto;
+      max-width: 520px; margin: 16px; padding: 16px 18px;
+      border-radius: 14px; background: rgba(0,0,0,0.45);
+      border: 1px solid rgba(255,255,255,0.14);
+      backdrop-filter: blur(10px);
+    }
+    #card b { font-weight: 800; }
+    button {
+      margin-top: 12px;
+      appearance: none; border: 1px solid rgba(255,255,255,0.2);
+      background: rgba(255,255,255,0.12); color: white;
+      padding: 10px 12px; border-radius: 12px; cursor: pointer; font-weight: 700;
+    }
+    button:hover { background: rgba(255,255,255,0.18); }
+    #status { margin-top: 10px; font-size: 12px; opacity: 0.85; }
+  </style>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+  <div id="ui">
+    <div id="card">
+      <div style="font-size:18px;font-weight:900;margin-bottom:10px;">Digital Zoo (First Person)</div>
+      Desktop: <b>Click</b> to enter • <b>WASD</b> move • <b>Shift</b> sprint • <b>Esc</b> unlock
+      <div>
+        <button id="enter">Enter</button>
+        <button id="reset" style="margin-left:8px;">Reset</button>
+      </div>
+      <div id="status">Status: ready</div>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+console.log("✅ INDEX.HTML SCRIPT STARTED");
+
+    // --- Config ---
+    const WALK_SPEED = 4.5;
+    const RUN_SPEED  = 7.5;
+    const EYE_HEIGHT = 1.65;
+    const WORLD_HALF = 60;
+
+    // --- Renderer ---
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    document.body.appendChild(renderer.domElement);
+
+    const ui = document.getElementById("ui");
+
+    // --- Scene / Camera ---
+    const scene = new THREE.Scene();
+   scene.background = new THREE.Color(0x93c5fd);
+
+    const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.1, 300);
+    camera.position.set(0, EYE_HEIGHT, 10);
+
+    // --- Lighting ---
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x223355, 2));
+    const sun = new THREE.DirectionalLight(0xffffff, 2.0);
+sun.shadow.bias = -0.0002;
+sun.shadow.normalBias = 0.02;
+sun.shadow.mapSize.set(2048, 2048);
+
+const ambient = new THREE.AmbientLight(0xffffff, 0.4); // try 0.15–0.4
+scene.add(ambient);
+
+const loader = new GLTFLoader();
+
+loader.load(
+  "models/zoo_ground.glb",
+  (gltf) => {
+    const zoo = gltf.scene;
+
+    zoo.traverse((obj) => {
+      if (obj.isMesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
+
+    // If scale is off, tweak this (usually 1 is correct if Blender units = meters)
+    zoo.scale.set(1, 1, 1);
+
+    // IMPORTANT: position so ground sits at y = 0
+    zoo.position.set(0, 0, 0);
+
+    scene.add(zoo);
+  },
+  undefined,
+  (err) => {
+    console.error("GLB load error:", err);
+  }
+);
+
+    // --- UI ---
+    const enterBtn = document.getElementById("enter");
+    const resetBtn = document.getElementById("reset");
+    const statusEl = document.getElementById("status");
+    const setStatus = (s) => statusEl.textContent = "Status: " + s;
+
+    function resetPlayer() {
+      camera.position.set(0, EYE_HEIGHT, 10);
+      yaw = 0; pitch = 0;
+      setStatus("reset");
+    }
+    resetBtn.addEventListener("click", resetPlayer);
+
+    // --- Pointer lock + look ---
+    function requestLock() { renderer.domElement.requestPointerLock?.(); }
+    enterBtn.addEventListener("click", requestLock);
+    renderer.domElement.addEventListener("click", () => {
+      if (document.pointerLockElement !== renderer.domElement) requestLock();
+    });
+
+document.addEventListener("pointerlockchange", () => {
+  const locked = document.pointerLockElement === renderer.domElement;
+
+  ui.style.display = locked ? "none" : "grid";
+  setStatus(locked ? "walking" : "unlocked (click Enter)");
+});
+
+    let yaw = 0, pitch = 0;
+    document.addEventListener("mousemove", (e) => {
+      if (document.pointerLockElement !== renderer.domElement) return;
+      const sens = 0.0022;
+      yaw   -= e.movementX * sens;
+      pitch -= e.movementY * sens;
+      const lim = Math.PI/2 - 0.05;
+      pitch = Math.max(-lim, Math.min(lim, pitch));
+    });
+
+    // --- WASD movement ---
+    const keys = new Set();
+    addEventListener("keydown", (e) => keys.add(e.code));
+    addEventListener("keyup",   (e) => keys.delete(e.code));
+
+    const clock = new THREE.Clock();
+
+    function clampWorld() {
+      camera.position.x = Math.max(-WORLD_HALF, Math.min(WORLD_HALF, camera.position.x));
+      camera.position.z = Math.max(-WORLD_HALF, Math.min(WORLD_HALF, camera.position.z));
+      camera.position.y = EYE_HEIGHT; // keep flat + grounded
+    }
+
+    function update(dt) {
+      camera.rotation.order = "YXZ";
+      camera.rotation.y = yaw;
+      camera.rotation.x = pitch;
+
+      let forward = (keys.has("KeyW") ? 1 : 0) + (keys.has("KeyS") ? -1 : 0);
+      let right   = (keys.has("KeyD") ? 1 : 0) + (keys.has("KeyA") ? -1 : 0);
+
+      const mag = Math.hypot(forward, right);
+      if (mag > 1e-6) { forward /= Math.max(1, mag); right /= Math.max(1, mag); }
+
+      const speed = keys.has("ShiftLeft") ? RUN_SPEED : WALK_SPEED;
+
+      const yawOnly = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0), yaw);
+      const dirF = new THREE.Vector3(0,0,-1).applyQuaternion(yawOnly);
+      const dirR = new THREE.Vector3(1,0,0).applyQuaternion(yawOnly);
+
+      camera.position
+        .addScaledVector(dirF, forward * speed * dt)
+        .addScaledVector(dirR, right   * speed * dt);
+
+      clampWorld();
+
+camera.position.y = EYE_HEIGHT;
+    }
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(0.033, clock.getDelta());
+      update(dt);
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    addEventListener("resize", () => {
+      camera.aspect = innerWidth/innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+
+    setStatus("unlocked (click Enter)");
+  </script>
+</body>
+</html>
